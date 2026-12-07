@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from agents.tools import agent
+from agents import agent
 
 
 class AgentOperationTests(unittest.TestCase):

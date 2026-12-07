@@ -1,17 +1,31 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Query
 
 from .types import ClassCreate, ClassResponse, ClassUpdate
-from csv_tools import (
+from sql_tools import (
     ClassNotFoundError,
+    close_database,
     create_class as save_class,
     delete_class,
     get_classes_by_group,
     get_groups,
+    initialize_database,
     update_class as save_class_update,
 )
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    try:
+        initialize_database()
+        yield
+    finally:
+        close_database()
+
+
+app = FastAPI(lifespan=lifespan)
 
 @app.get("/")
 def root():
