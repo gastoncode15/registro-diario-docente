@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-FIELDNAMES = ["class_id", "subject", "group_id", "hours", "date", "class_taught", "description"]
+FIELDNAMES = ["class_id", "subject", "group", "hours", "date", "class_taught", "description"]
 CSV_PATH = Path(__file__).resolve().parent.parent / "clases.csv"
 
 
@@ -36,7 +36,7 @@ def read_classes() -> list[dict[str, Any]]:
 				{
 					"class_id": int(row["class_id"]),
 					"subject": row["subject"],
-					"group_id": int(row["group_id"]),
+					"group": row["group"],
 					"hours": int(row["hours"]),
 					"date": row["date"],
 					"class_taught": taught_value in {"true", "1", "yes"},
@@ -103,6 +103,11 @@ def delete_class(class_id: int) -> dict[str, Any]:
 	raise ClassNotFoundError(f"No existe la clase con ID {class_id}")
 
 
-def get_classes_by_group(group_id: int) -> list[dict[str, Any]]:
+def get_classes_by_group(group: str) -> list[dict[str, Any]]:
 	"""Devuelve las clases del grupo indicado (la lista puede estar vacía)."""
-	return [class_ for class_ in read_classes() if class_["group_id"] == group_id]
+	return [class_ for class_ in read_classes() if class_["group"] == group]
+
+
+def get_groups() -> list[str]:
+	"""Devuelve los grupos no vacíos registrados, sin duplicados y ordenados."""
+	return sorted({class_["group"].strip() for class_ in read_classes() if class_["group"].strip()})

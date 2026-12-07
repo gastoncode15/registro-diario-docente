@@ -1,0 +1,35 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Archivos locales de configuración y secretos
+.env
+.env.*
+!.env.example
+
+# Artefactos de compilación y distribución
+build/
+dist/
+*.egg-info/
+
+# Cachés y resultados de herramientas de desarrollo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Archivos temporales generados durante la escritura CSV
+*.csv.tmp
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
