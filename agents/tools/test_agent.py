@@ -1,8 +1,10 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 from agents import agent
 
@@ -35,6 +37,163 @@ class AgentOperationTests(unittest.TestCase):
                 {key: value for key, value in class_data.items() if key != "date"},
             )["error"]
         )
+
+    def test_call_llm_retries_groq_tool_use_failure_once(self) -> None:
+        class ToolUseFailure(Exception):
+            code = "tool_use_failed"
+
+        response = object()
+        client = Mock()
+        client.chat.completions.create.side_effect = [ToolUseFailure(), response]
+        with (
+            patch.object(agent, "BadRequestError", ToolUseFailure),
+            patch.object(agent, "get_client", return_value=client),
+        ):
+            result = agent.call_llm([])
+
+        self.assertIs(result, response)
+        self.assertEqual(client.chat.completions.create.call_count, 2)
+
+    def test_llm_failure_is_logged_and_returned_without_crashing(self) -> None:
+        with patch.object(agent, "call_llm", side_effect=agent.OpenAIError("provider error")):
+            result, pending = agent._run_llm_turn([])
+
+        self.assertIsNone(pending)
+        self.assertEqual(result["status"], "error")
+        log_content = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("llm_error", log_content)
+        self.assertIn("OpenAIError", log_content)
+
+    def test_api_invalid_success_body_is_reported_as_uncertain(self) -> None:
+        response = MagicMock()
+        response.status = 201
+        response.read.return_value = b"not-json"
+        response.__enter__.return_value = response
+        with patch.object(agent, "urlopen", return_value=response):
+            result = agent.api_request("POST", "/classes", {"subject": "Test"})
+
+        self.assertTrue(result["error"])
+        self.assertTrue(result["outcome_unknown"])
+        self.assertIn("no se puede confirmar", result["detail"])
+
+    def test_commit_does_not_report_success_for_incomplete_api_response(self) -> None:
+        operation = {
+            "tool": "create_class",
+            "arguments": {
+                "subject": "Matemática",
+                "group": "2A",
+                "hours": 2,
+                "date": "2026-12-07",
+                "class_taught": True,
+                "description": "Fracciones",
+            },
+        }
+        with patch.object(agent, "api_request", return_value={"class_id": 7}):
+            result = agent.commit_pending_operation(operation)
+
+        self.assertEqual(result["status"], "error")
+        self.assertIn("no confirmó el resultado", result["message"])
+
+    def test_api_rejection_details_are_shown_to_user(self) -> None:
+        operation = {
+            "tool": "create_class",
+            "arguments": {
+                "subject": "Matemática",
+                "group": "2A",
+                "hours": 2,
+                "date": "2026-12-07",
+                "class_taught": True,
+                "description": "Fracciones",
+            },
+        }
+        with patch.object(
+            agent,
+            "api_request",
+            return_value={
+                "error": True,
+                "status": 422,
+                "detail": {"hours": "must be non-negative"},
+            },
+        ):
+            result = agent.commit_pending_operation(operation)
+
+        output = agent._format_response(result)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("rechazó la operación", output)
+        self.assertIn("must be non-negative", output)
+
+    def test_create_and_delete_require_confirmed_api_success_shapes(self) -> None:
+        class_record = {
+            "class_id": 7,
+            "subject": "Matemática",
+            "group": "2A",
+            "hours": 2,
+            "date": "2026-12-07",
+            "class_taught": True,
+            "description": "Fracciones",
+        }
+        create = {
+            "tool": "create_class",
+            "arguments": {
+                key: value for key, value in class_record.items() if key != "class_id"
+            },
+        }
+        delete = {"tool": "delete_class", "arguments": {"class_id": 7}}
+        with patch.object(
+            agent,
+            "api_request",
+            side_effect=[class_record, {"success": True, "class": class_record}],
+        ):
+            create_result = agent.commit_pending_operation(create)
+            delete_result = agent.commit_pending_operation(delete)
+
+        self.assertEqual(create_result["status"], "success")
+        self.assertEqual(delete_result["status"], "success")
+        self.assertIn("Operación completada", agent._format_response(create_result))
+        self.assertIn("Operación completada", agent._format_response(delete_result))
+
+    def test_list_classes_rejects_incomplete_api_records(self) -> None:
+        with patch.object(agent, "api_request", return_value=[{"class_id": 7}]):
+            result = agent.execute_tool("list_classes", {"group": "2A"})
+
+        self.assertTrue(result["error"])
+        self.assertIn("inválida", result["detail"])
+
+    def test_tool_error_is_returned_to_user_without_another_model_turn(self) -> None:
+        tool_call = SimpleNamespace(
+            id="call-1",
+            function=SimpleNamespace(name="create_class", arguments="{}"),
+        )
+        message = SimpleNamespace(
+            tool_calls=[tool_call],
+            content=None,
+            model_dump=lambda **_: {"role": "assistant", "tool_calls": []},
+        )
+        with (
+            patch.object(
+                agent,
+                "call_llm",
+                return_value=SimpleNamespace(choices=[SimpleNamespace(message=message)]),
+            ) as call_llm,
+            patch.object(
+                agent,
+                "execute_tool",
+                return_value={"error": True, "detail": "Falta el grupo."},
+            ),
+        ):
+            result, pending = agent._run_llm_turn([])
+
+        self.assertIsNone(pending)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("Falta el grupo.", agent._format_response(result))
+        call_llm.assert_called_once()
+
+    def test_log_write_failure_is_reported_without_interrupting_workflow(self) -> None:
+        stderr = StringIO()
+        with patch.object(agent, "LOG_FILE", Path(self.temp_dir.name)), redirect_stderr(stderr):
+            agent.log_event("user", "message")
+
+        self.assertIn("no se pudo escribir el log", stderr.getvalue())
 
     def test_log_only_appends(self) -> None:
         original = "registro anterior\n"
