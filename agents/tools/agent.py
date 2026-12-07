@@ -54,7 +54,7 @@ TOOLS = [
         "function": {
             "name": "list_classes",
             "description": (
-                "Lista las clases registradas para un grupo. Usala para identificar "
+                "Lista las clases registradas para un grupo. Utilícela para identificar "
                 "una clase antes de modificarla o eliminarla."
             ),
             "parameters": {
@@ -107,7 +107,7 @@ TOOLS = [
             "description": (
                 "Prepara cambios para una clase existente. Primero identifica la clase "
                 "con list_classes. lookup_group identifica el grupo actual; se requiere "
-                "class_id y al menos un campo a modificar. Pide confirmación antes de guardar."
+                "class_id y al menos un campo a modificar. Solicite confirmación antes de guardar."
             ),
             "parameters": {
                 "type": "object",
@@ -135,7 +135,7 @@ TOOLS = [
             "name": "delete_class",
             "description": (
                 "Prepara la eliminación de una clase existente. Primero identifica la "
-                "clase con list_classes y pide confirmación antes de eliminarla."
+                "clase con list_classes y solicite confirmación antes de eliminarla."
             ),
             "parameters": {
                 "type": "object",
@@ -233,7 +233,7 @@ def api_request(
             "error": True,
             "detail": (
                 "No se pudo conectar con la API. "
-                "Comprobá que FastAPI esté ejecutándose."
+                "Compruebe que FastAPI esté ejecutándose."
             ),
         }
         log_event(
@@ -257,7 +257,7 @@ def _validate_class_fields(fields: dict[str, Any], *, complete: bool) -> str | N
         missing = sorted(CLASS_FIELDS - set(fields))
         return f"Faltan campos obligatorios para registrar la clase: {', '.join(missing)}."
     if not complete and not fields:
-        return "Indicá al menos un campo para modificar."
+        return "Indique al menos un campo para modificar."
 
     unknown = set(fields) - CLASS_FIELDS
     if unknown:
@@ -298,7 +298,7 @@ def _get_class_for_mutation(
     lookup_group: Any,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     if not isinstance(lookup_group, str) or not lookup_group.strip():
-        return None, {"error": True, "detail": "Indicá el grupo actual de la clase."}
+        return None, {"error": True, "detail": "Indique el grupo actual de la clase."}
 
     query = urlencode({"group": lookup_group})
     result = api_request("GET", f"/classes?{query}")
@@ -326,7 +326,7 @@ def execute_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any] | 
     if tool_name == "list_classes":
         group = arguments.get("group")
         if not isinstance(group, str) or not group.strip():
-            return {"error": True, "detail": "Indicá el grupo para listar sus clases."}
+            return {"error": True, "detail": "Indique el grupo para listar sus clases."}
         query = urlencode({"group": group})
         return api_request("GET", f"/classes?{query}")
 
@@ -428,25 +428,27 @@ def commit_pending_operation(operation: dict[str, Any]) -> dict[str, Any]:
 
 def call_llm(memory: list[dict[str, Any]]) -> Any:
     system_prompt = """
-Sos un asistente en español para el registro de clases de un docente.
+Usted es un asistente en español para el registro de clases de un docente.
 
 La API permite listar grupos, listar clases por grupo, crear, modificar y eliminar clases.
 Los campos de una clase son subject, group, hours, date (YYYY-MM-DD), class_taught y
-description. Para modificar o eliminar, identificá el registro usando list_classes y su
-class_id; si no hay grupo suficiente para encontrarlo, preguntá antes.
+description. Para modificar o eliminar, identifique el registro usando list_classes y su
+class_id; si no hay información suficiente sobre el grupo para encontrarlo, pregunte antes.
 
 Reglas:
-- Nunca inventes datos ni completes campos obligatorios por suposición.
-- Para crear, necesitás los seis campos. Para modificar, necesitás identificar la clase y
-  al menos un valor nuevo. Si falta información, preguntala sin llamar una tool de escritura.
-- Antes de modificar o eliminar, consultá el grupo y el registro con list_classes.
+- Nunca invente datos ni complete campos obligatorios por suposición.
+- Para crear, necesita los seis campos. Para modificar, necesita identificar la clase y
+  al menos un valor nuevo. Si falta información, pregúntela sin llamar una tool de escritura.
+- Antes de modificar o eliminar, consulte el grupo y el registro con list_classes.
 - Las tools de escritura solo preparan una operación: el programa mostrará una vista previa
   y pedirá confirmación explícita antes de llamar a la API.
-- No afirmes que una operación se completó antes de recibir su resultado.
-- Para consultas de grupos y clases, usa las tools y responde con los datos obtenidos.
-- Tu respuesta final SIEMPRE debe ser un único objeto JSON válido, sin Markdown, con las
+- No afirme que una operación se completó antes de recibir su resultado.
+- Para consultas de grupos y clases, utilice las tools y responda con los datos obtenidos.
+- No explique su razonamiento ni enumere los pasos realizados; presente únicamente el
+  resultado necesario o la pregunta que deba responder el usuario.
+- Su respuesta final SIEMPRE debe ser un único objeto JSON válido, sin Markdown, con las
   claves "status", "action", "message" y "data". status debe ser "message" o
-  "needs_information". No incluyas texto fuera del JSON.
+  "needs_information". No incluya texto fuera del JSON.
 """
     return get_client().chat.completions.create(
         model=MODEL,
@@ -472,13 +474,140 @@ def _response_object(content: str | None) -> dict[str, Any]:
     return {
         "status": "message",
         "action": None,
-        "message": content or "No pude generar una respuesta.",
+        "message": content or "No fue posible generar una respuesta.",
         "data": None,
     }
 
 
-def _json_text(value: dict[str, Any]) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=2)
+def _read_response(tool_name: str, data: dict[str, Any] | list[Any]) -> dict[str, Any]:
+    if isinstance(data, dict) and data.get("error"):
+        return {
+            "status": "error",
+            "action": tool_name,
+            "message": "No se pudo consultar la información solicitada.",
+            "data": data,
+        }
+
+    if tool_name == "list_groups":
+        message = "Grupos disponibles:" if data else "No hay grupos registrados."
+    else:
+        message = "Clases registradas:" if data else "No hay clases registradas para ese grupo."
+
+    return {
+        "status": "message",
+        "action": tool_name,
+        "message": message,
+        "data": data if data else None,
+    }
+
+
+def _table(headers: list[str], rows: list[list[Any]]) -> str:
+    def cell(value: Any) -> str:
+        if isinstance(value, bool):
+            text = "Sí" if value else "No"
+        elif value is None:
+            text = "—"
+        else:
+            text = str(value)
+        return text.replace("|", "\\|").replace("\n", " ")
+
+    header_row = "| " + " | ".join(headers) + " |"
+    separator_row = "| " + " | ".join("---" for _ in headers) + " |"
+    data_rows = [
+        "| " + " | ".join(cell(value) for value in row) + " |"
+        for row in rows
+    ]
+    return "\n".join([header_row, separator_row, *data_rows])
+
+
+def _class_table(records: list[dict[str, Any]]) -> str:
+    fields = [
+        ("class_id", "ID"),
+        ("subject", "Materia"),
+        ("group", "Grupo"),
+        ("hours", "Horas"),
+        ("date", "Fecha"),
+        ("class_taught", "Dictada"),
+        ("description", "Descripción"),
+    ]
+    fields = [
+        (field, label)
+        for field, label in fields
+        if any(field in record for record in records)
+    ]
+    return _table(
+        [label for _, label in fields],
+        [[record.get(field) for field, _ in fields] for record in records],
+    )
+
+
+def _format_data(data: Any) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, list) and all(isinstance(item, str) for item in data):
+        return _table(["Grupo"], [[group] for group in data])
+    if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+        if all("class_id" in item for item in data):
+            return _class_table(data)
+        return _table(
+            ["Elemento"],
+            [[", ".join(f"{key}: {value}" for key, value in item.items())] for item in data],
+        )
+    if isinstance(data, dict):
+        if isinstance(data.get("class"), dict):
+            return _format_data(data["class"])
+        if "class_id" in data:
+            return _class_table([data])
+        detail = data.get("detail")
+        if isinstance(detail, dict):
+            return _format_data(detail)
+        if detail is not None:
+            return str(detail)
+        return _table(
+            ["Dato", "Valor"],
+            [[key, value] for key, value in data.items()],
+        )
+    return str(data)
+
+
+def _format_response(result: dict[str, Any]) -> str:
+    message = str(result.get("message") or "").strip()
+    status = result.get("status")
+
+    if status == "needs_confirmation":
+        action_labels = {
+            "create_class": "Registrar una clase",
+            "update_class": "Modificar una clase",
+            "delete_class": "Eliminar una clase",
+        }
+        action = action_labels.get(result.get("action"), "Confirmar operación")
+        lines = [f"**{action}**"]
+        preview = result.get("preview")
+        if isinstance(preview, dict) and "before" in preview and "after" in preview:
+            lines.extend(
+                [
+                    "",
+                    "**Registro actual**",
+                    _class_table([preview["before"]]),
+                    "",
+                    "**Quedaría así**",
+                    _class_table([preview["after"]]),
+                ]
+            )
+        elif isinstance(preview, dict) and "class_id" in preview:
+            lines.extend(["", _class_table([preview])])
+        elif isinstance(preview, dict):
+            lines.extend(["", _class_table([preview])])
+        if message:
+            lines.extend(["", message])
+        return "\n".join(lines)
+
+    lines = [message] if message else []
+    data = result.get("data")
+    formatted_data = _format_data(data)
+    if formatted_data:
+        lines.extend(["", formatted_data] if lines else [formatted_data])
+    return "\n".join(lines) or "No hay información para mostrar."
 
 
 def _confirmation_result(
@@ -523,7 +652,7 @@ def _append_assistant_result(
     memory: list[dict[str, Any]],
     result: dict[str, Any],
 ) -> str:
-    output = _json_text(result)
+    output = _format_response(result)
     memory.append({"role": "assistant", "content": output})
     log_event("agent", output)
     return output
@@ -545,14 +674,10 @@ def _run_llm_turn(
         )
 
         if not assistant_message.tool_calls:
-            result = _response_object(assistant_message.content)
             if last_read is not None:
                 tool_name, tool_result = last_read
-                result["action"] = tool_name
-                result["data"] = tool_result
-                if isinstance(tool_result, dict) and tool_result.get("error"):
-                    result["status"] = "error"
-            return result, None
+                return _read_response(tool_name, tool_result), None
+            return _response_object(assistant_message.content), None
 
         pending: dict[str, Any] | None = None
         for tool_call in assistant_message.tool_calls:
@@ -611,7 +736,7 @@ def _run_llm_turn(
                     "needs_confirmation",
                     operation,
                     pending["preview"],
-                    "Revisá la información. ¿Confirmás esta operación? Respondé sí o no.",
+                    "Revise la información. ¿Confirma esta operación? Responda sí o no.",
                 ),
                 pending,
             )
@@ -622,10 +747,10 @@ def run_agent() -> None:
     pending_operation: dict[str, Any] | None = None
 
     print("Agente de registro de clases iniciado.")
-    print("Escribí 'salir' para terminar.\n")
+    print("Escriba 'salir' para terminar.\n")
 
     while True:
-        user_input = input("Vos: ").strip()
+        user_input = input("Usted: ").strip()
         if not user_input:
             continue
         if user_input.casefold() in {"salir", "exit", "quit"}:
@@ -655,7 +780,7 @@ def run_agent() -> None:
                     "needs_confirmation",
                     pending_operation["operation"],
                     pending_operation["preview"],
-                    "Respondé sí para confirmar o no para cancelar la operación.",
+                    "Responda sí para confirmar o no para cancelar la operación.",
                 )
 
         output = _append_assistant_result(memory, result)
