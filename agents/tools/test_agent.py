@@ -18,9 +18,8 @@ class AgentOperationTests(unittest.TestCase):
         self.addCleanup(self.log_patch.stop)
         self.addCleanup(self.temp_dir.cleanup)
 
-    def test_create_requires_all_fields_and_waits_for_confirmation(self) -> None:
+    def test_create_requires_non_optional_fields_and_waits_for_confirmation(self) -> None:
         class_data = {
-            "subject": "Matemática",
             "group": "2A",
             "hours": 2,
             "date": "2026-12-07",
@@ -31,12 +30,46 @@ class AgentOperationTests(unittest.TestCase):
         staged = agent.execute_tool("create_class", class_data)
         self.assertTrue(staged["confirmation_required"])
         self.assertEqual(staged["preview"], class_data)
+        self.assertNotIn(
+            "class_taught",
+            next(
+                tool["function"]
+                for tool in agent.TOOLS
+                if tool["function"]["name"] == "create_class"
+            )["parameters"]["required"],
+        )
         self.assertTrue(
             agent.execute_tool(
                 "create_class",
                 {key: value for key, value in class_data.items() if key != "date"},
             )["error"]
         )
+
+    def test_create_defaults_class_taught_to_true_when_omitted(self) -> None:
+        class_data = {
+            "group": "2A",
+            "hours": 2,
+            "date": "2026-12-07",
+            "description": "Fracciones",
+        }
+
+        staged = agent.execute_tool("create_class", class_data)
+
+        self.assertTrue(staged["preview"]["class_taught"])
+        self.assertEqual(staged["operation"]["arguments"]["class_taught"], True)
+
+    def test_create_preserves_explicit_false_class_taught(self) -> None:
+        class_data = {
+            "group": "2A",
+            "hours": 2,
+            "date": "2026-12-07",
+            "class_taught": False,
+            "description": "Fracciones",
+        }
+
+        staged = agent.execute_tool("create_class", class_data)
+
+        self.assertFalse(staged["preview"]["class_taught"])
 
     def test_call_llm_retries_groq_tool_use_failure_once(self) -> None:
         class ToolUseFailure(Exception):
@@ -70,7 +103,7 @@ class AgentOperationTests(unittest.TestCase):
         response.read.return_value = b"not-json"
         response.__enter__.return_value = response
         with patch.object(agent, "urlopen", return_value=response):
-            result = agent.api_request("POST", "/classes", {"subject": "Test"})
+            result = agent.api_request("POST", "/classes", {"group": "Test"})
 
         self.assertTrue(result["error"])
         self.assertTrue(result["outcome_unknown"])
@@ -80,7 +113,6 @@ class AgentOperationTests(unittest.TestCase):
         operation = {
             "tool": "create_class",
             "arguments": {
-                "subject": "Matemática",
                 "group": "2A",
                 "hours": 2,
                 "date": "2026-12-07",
@@ -98,7 +130,6 @@ class AgentOperationTests(unittest.TestCase):
         operation = {
             "tool": "create_class",
             "arguments": {
-                "subject": "Matemática",
                 "group": "2A",
                 "hours": 2,
                 "date": "2026-12-07",
@@ -125,7 +156,6 @@ class AgentOperationTests(unittest.TestCase):
     def test_create_and_delete_require_confirmed_api_success_shapes(self) -> None:
         class_record = {
             "class_id": 7,
-            "subject": "Matemática",
             "group": "2A",
             "hours": 2,
             "date": "2026-12-07",
@@ -206,7 +236,6 @@ class AgentOperationTests(unittest.TestCase):
     def test_class_responses_are_rendered_as_ordered_tables(self) -> None:
         record = {
             "class_id": 7,
-            "subject": "Matemática",
             "group": "2A",
             "hours": 2,
             "date": "2026-12-07",
@@ -223,8 +252,8 @@ class AgentOperationTests(unittest.TestCase):
             }
         )
 
-        self.assertIn("| ID | Materia | Grupo | Horas | Fecha | Dictada | Descripción |", output)
-        self.assertIn("| 7 | Matemática | 2A | 2 | 2026-12-07 | Sí | Fracciones |", output)
+        self.assertIn("| ID | Grupo | Horas | Fecha | Dictada | Descripción |", output)
+        self.assertIn("| 7 | 2A | 2 | 2026-12-07 | Sí | Fracciones |", output)
         self.assertNotIn("{", output)
 
     def test_read_response_shows_api_data_once_without_llm_narration(self) -> None:
@@ -284,7 +313,6 @@ class AgentOperationTests(unittest.TestCase):
                 "action": "create_class",
                 "message": "¿Confirma esta operación? Responda sí o no.",
                 "preview": {
-                    "subject": "Matemática",
                     "group": "2A",
                     "hours": 2,
                     "date": "2026-12-07",
@@ -298,11 +326,11 @@ class AgentOperationTests(unittest.TestCase):
         self.assertIn("¿Confirma esta operación?", output)
         self.assertIn("Responda sí o no.", output)
         self.assertIn(
-            "| Materia | Grupo | Horas | Fecha | Dictada | Descripción |",
+            "| Grupo | Horas | Fecha | Dictada | Descripción |",
             output,
         )
         self.assertIn(
-            "| Matemática | 2A | 2 | 2026-12-07 | Sí | Fracciones |",
+            "| 2A | 2 | 2026-12-07 | Sí | Fracciones |",
             output,
         )
         self.assertNotIn("{", output)
@@ -310,7 +338,6 @@ class AgentOperationTests(unittest.TestCase):
     def test_update_verifies_target_and_previews_changes(self) -> None:
         current = {
             "class_id": 7,
-            "subject": "Matemática",
             "group": "2A",
             "hours": 2,
             "date": "2026-12-07",
@@ -356,7 +383,6 @@ class AgentOperationTests(unittest.TestCase):
         operation = {
             "tool": "create_class",
             "arguments": {
-                "subject": "Matemática",
                 "group": "2A",
                 "hours": 2,
                 "date": "2026-12-07",

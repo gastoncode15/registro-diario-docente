@@ -26,7 +26,6 @@ LOG_FILE = Path(
 )
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 CLASS_FIELDS = {
-    "subject",
     "group",
     "hours",
     "date",
@@ -76,13 +75,12 @@ TOOLS = [
         "function": {
             "name": "create_class",
             "description": (
-                "Prepara una nueva clase para crear. Requiere todos los campos; "
+                "Prepara una nueva clase para crear. Requiere los campos obligatorios; "
                 "el agente pedirá confirmación antes de guardarla."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "subject": {"type": "string", "description": "Materia."},
                     "group": {"type": "string", "description": "Nombre del grupo."},
                     "hours": {"type": "integer", "minimum": 0},
                     "date": {
@@ -90,13 +88,19 @@ TOOLS = [
                         "format": "date",
                         "description": "Fecha de la clase en formato YYYY-MM-DD.",
                     },
-                    "class_taught": {"type": "boolean"},
+                    "class_taught": {
+                        "type": "boolean",
+                        "description": (
+                            "Indique false solo si el usuario dice explícitamente que "
+                            "la clase no se dictó; en cualquier otro caso use true."
+                        ),
+                    },
                     "description": {
                         "type": "string",
                         "description": "Descripción o contenido de la clase.",
                     },
                 },
-                "required": sorted(CLASS_FIELDS),
+                "required": sorted(CLASS_FIELDS - {"class_taught"}),
                 "additionalProperties": False,
             },
         },
@@ -118,7 +122,6 @@ TOOLS = [
                         "type": "string",
                         "description": "Grupo actual de la clase, usado para verificarla.",
                     },
-                    "subject": {"type": "string"},
                     "group": {"type": "string"},
                     "hours": {"type": "integer", "minimum": 0},
                     "date": {"type": "string", "format": "date"},
@@ -286,7 +289,6 @@ def _is_class_record(value: Any) -> bool:
         or type(value.get("class_id")) is not int
         or value["class_id"] < 1
         or not CLASS_FIELDS.issubset(value)
-        or not isinstance(value["subject"], str)
         or not isinstance(value["group"], str)
         or type(value["hours"]) is not int
         or value["hours"] < 0
@@ -314,7 +316,7 @@ def _validate_class_fields(fields: dict[str, Any], *, complete: bool) -> str | N
     if unknown:
         return f"Campos no admitidos: {', '.join(sorted(unknown))}."
 
-    for field in ("subject", "group", "description"):
+    for field in ("group", "description"):
         if field in fields and (
             not isinstance(fields[field], str) or not fields[field].strip()
         ):
@@ -396,7 +398,8 @@ def execute_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any] | 
         return result
 
     if tool_name == "create_class":
-        payload = {field: arguments.get(field) for field in CLASS_FIELDS}
+        payload = {field: arguments[field] for field in CLASS_FIELDS if field in arguments}
+        payload.setdefault("class_taught", True)
         error = _validate_class_fields(payload, complete=True)
         if error:
             return {"error": True, "detail": error}
@@ -533,14 +536,16 @@ def call_llm(memory: list[dict[str, Any]]) -> Any:
 Usted es un asistente en español para el registro de clases de un docente.
 
 La API permite listar grupos, listar clases por grupo, crear, modificar y eliminar clases.
-Los campos de una clase son subject, group, hours, date (YYYY-MM-DD), class_taught y
-description. Para modificar o eliminar, identifique el registro usando list_classes y su
-class_id; si no hay información suficiente sobre el grupo para encontrarlo, pregunte antes.
+Los campos de una clase son group, hours, date (YYYY-MM-DD), class_taught y description.
+Para modificar o eliminar, identifique el registro usando list_classes y su class_id; si no
+hay información suficiente sobre el grupo para encontrarlo, pregunte antes.
 
 Reglas:
 - Nunca invente datos ni complete campos obligatorios por suposición.
-- Para crear, necesita los seis campos. Para modificar, necesita identificar la clase y
-  al menos un valor nuevo. Si falta información, pregúntela sin llamar una tool de escritura.
+- Para crear, necesita cuatro campos obligatorios; class_taught es opcional. Si el usuario
+  no indica claramente que la clase no se dictó, use true. Para modificar, necesita
+  identificar la clase y al menos un valor nuevo. Si falta información, pregúntela sin
+  llamar una tool de escritura.
 - Antes de modificar o eliminar, consulte el grupo y el registro con list_classes.
 - Las tools de escritura solo preparan una operación: el programa mostrará una vista previa
   y pedirá confirmación explícita antes de llamar a la API.
@@ -632,7 +637,6 @@ def _table(headers: list[str], rows: list[list[Any]]) -> str:
 def _class_table(records: list[dict[str, Any]]) -> str:
     fields = [
         ("class_id", "ID"),
-        ("subject", "Materia"),
         ("group", "Grupo"),
         ("hours", "Horas"),
         ("date", "Fecha"),
