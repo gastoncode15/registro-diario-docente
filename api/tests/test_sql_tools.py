@@ -25,17 +25,14 @@ class SqlToolsTests(unittest.TestCase):
     def test_create_filter_and_list_groups(self) -> None:
         first = sql_tools.create_class(
             {
-                "subject": "Matemática",
                 "group": "  2A ",
                 "hours": 2,
                 "date": date(2026, 12, 7),
-                "class_taught": True,
                 "description": "",
             }
         )
         second = sql_tools.create_class(
             {
-                "subject": "Lengua",
                 "group": "2A",
                 "hours": 1,
                 "date": date(2026, 12, 8),
@@ -45,6 +42,7 @@ class SqlToolsTests(unittest.TestCase):
         )
 
         self.assertEqual(first["class_id"], 1)
+        self.assertTrue(first["class_taught"])
         self.assertEqual(second["class_id"], 2)
         self.assertEqual(
             [item["class_id"] for item in sql_tools.get_classes_by_group("2A")],
@@ -55,7 +53,6 @@ class SqlToolsTests(unittest.TestCase):
     def test_update_ignores_none_and_delete_returns_record(self) -> None:
         class_record = sql_tools.create_class(
             {
-                "subject": "Historia",
                 "group": "3B",
                 "hours": 2,
                 "date": date(2026, 12, 7),
@@ -66,18 +63,18 @@ class SqlToolsTests(unittest.TestCase):
 
         updated = sql_tools.update_class(
             class_record["class_id"],
-            {"subject": "Historia universal", "description": None},
+            {"group": "3C", "description": None},
         )
         deleted = sql_tools.delete_class(class_record["class_id"])
 
-        self.assertEqual(updated["subject"], "Historia universal")
+        self.assertEqual(updated["group"], "3C")
         self.assertEqual(updated["description"], "Tema inicial")
         self.assertEqual(deleted, updated)
         self.assertEqual(sql_tools.get_classes_by_group("3B"), [])
 
     def test_update_and_delete_raise_for_missing_class(self) -> None:
         with self.assertRaises(sql_tools.ClassNotFoundError):
-            sql_tools.update_class(42, {"subject": "No existe"})
+            sql_tools.update_class(42, {"group": "No existe"})
         with self.assertRaises(sql_tools.ClassNotFoundError):
             sql_tools.delete_class(42)
 

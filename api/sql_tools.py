@@ -26,11 +26,10 @@ class ClassRecord(SQLModel, table=True):
     )
 
     class_id: int | None = Field(default=None, primary_key=True)
-    subject: str
     group: str = Field(index=True)
     hours: int = Field(ge=0)
     date: Date
-    class_taught: bool
+    class_taught: bool = True
     description: str
 
 
@@ -91,7 +90,6 @@ def close_database() -> None:
 def _class_to_dict(class_record: ClassRecord) -> dict[str, Any]:
     return {
         "class_id": class_record.class_id,
-        "subject": class_record.subject,
         "group": class_record.group,
         "hours": class_record.hours,
         "date": class_record.date,

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-FIELDNAMES = ["class_id", "subject", "group", "hours", "date", "class_taught", "description"]
+FIELDNAMES = ["class_id", "group", "hours", "date", "class_taught", "description"]
 CSV_PATH = Path(__file__).resolve().parent.parent / "clases.csv"
 
 
@@ -35,7 +35,6 @@ def read_classes() -> list[dict[str, Any]]:
 			classes.append(
 				{
 					"class_id": int(row["class_id"]),
-					"subject": row["subject"],
 					"group": row["group"],
 					"hours": int(row["hours"]),
 					"date": row["date"],
